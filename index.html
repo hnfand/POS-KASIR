@@ -1265,6 +1265,7 @@
               <small id="dashUpdatedAt" style="color:var(--muted);"></small>
             </div>
             <div class="dash-filters">
+              <button class="btn btn-primary btn-sm" id="btnDashRefresh" onclick="refreshDashboardNow(this)">🔄 Refresh Data</button>
               <button class="btn btn-success btn-sm" id="btnRangeDay" onclick="setDashRange('day')">Harian</button>
               <button class="btn btn-outline btn-sm" id="btnRangeWeek" onclick="setDashRange('week')">Mingguan</button>
               <button class="btn btn-outline btn-sm" id="btnRangeMonth" onclick="setDashRange('month')">Bulanan</button>
@@ -4777,9 +4778,29 @@
       setTimeout(() => document.getElementById("loginUsername").focus(), 50);
     }
 
+    const ADMIN_PERSIST_KEY = "oishiteru_admin_persist_v1";
+    const ADMIN_PERSIST_TTL_MS = 24 * 60 * 60 * 1000; // 24 jam
+
+    function saveAdminPersistSession(username) {
+      safeSetStorage(ADMIN_PERSIST_KEY, JSON.stringify({ role: "admin", user: username, saved_at: Date.now() }));
+    }
+    function clearAdminPersistSession() {
+      safeSetStorage(ADMIN_PERSIST_KEY, "");
+    }
+    function getAdminPersistSession() {
+      try {
+        const s = JSON.parse(safeGetStorage(ADMIN_PERSIST_KEY) || "null");
+        if (s && s.role === "admin" && s.user && (Date.now() - Number(s.saved_at || 0)) < ADMIN_PERSIST_TTL_MS) {
+          return s;
+        }
+      } catch (e) {}
+      return null;
+    }
+
     function openLoginGate() {
       clearTimeout(cashierExpiryTimer);
       cashierExpiryTimer = null;
+      clearAdminPersistSession();
       releaseCurrentSession();
       document.getElementById("loginError").textContent = "";
       selectedLoginShift = safeGetStorage(KEYS.nextShift) || "Shift 1";
@@ -4873,6 +4894,7 @@
       } catch (e) {}
       if (activeRole === "admin") {
         isAdmin = true;
+        saveAdminPersistSession(username);
         document.body.classList.add("is-admin");
         document.getElementById("roleLabel").textContent = `Mode: Admin (${username})`;
         safeSetStorage(KEYS.cashier, username);
@@ -4945,6 +4967,25 @@
     }
 
     let dashSyncTimer = null;
+    let isDashRefreshing = false;
+
+    async function refreshDashboardNow(btnEl) {
+      if (isDashRefreshing || isResettingTrial) return;
+      isDashRefreshing = true;
+      const btn = btnEl || document.getElementById("btnDashRefresh");
+      const oldTxt = btn ? btn.textContent : "";
+      if (btn) { btn.disabled = true; btn.textContent = "⏳ Memuat..."; }
+      try {
+        await pullHistoryFromDrive(true);
+        renderDashboard();
+        if (document.getElementById("dashTabHistory").style.display !== "none") {
+          renderDashHistory();
+        }
+      } finally {
+        isDashRefreshing = false;
+        if (btn) { btn.disabled = false; btn.textContent = oldTxt || "🔄 Refresh Data"; }
+      }
+    }
 
     async function openAdminDashboard() {
       if (!isAdmin) return;
@@ -4952,25 +4993,36 @@
       document.getElementById("adminDashboard").classList.add("active");
       switchDashTab("overview");
       renderDashboard();
+
+      clearInterval(dashSyncTimer);
+      dashSyncTimer = setInterval(async () => {
+        if (isResettingTrial || isDashRefreshing) return;
+        if (!document.getElementById("adminDashboard").classList.contains("active")) return;
+        if (document.visibilityState !== "visible") return;
+        await pullHistoryFromDrive(true);
+        renderDashboard();
+        if (document.getElementById("dashTabHistory").style.display !== "none") {
+          renderDashHistory();
+        }
+      }, 10000);
+
       await pullFromGoogleDrive(true);
       renderDashboard();
       if (document.getElementById("dashTabHistory").style.display !== "none") {
         renderDashHistory();
       }
-      clearInterval(dashSyncTimer);
-      dashSyncTimer = setInterval(async () => {
-        if (isResettingTrial) return;
-        if (!document.getElementById("adminDashboard").classList.contains("active")) return;
-        if (document.visibilityState !== "visible") return;
-        const changed = await pullHistoryFromDrive(true);
-        if (changed) {
-          renderDashboard();
-          if (document.getElementById("dashTabHistory").style.display !== "none") {
-            renderDashHistory();
-          }
-        }
-      }, 10000);
     }
+
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible" && isAdmin && document.getElementById("adminDashboard").classList.contains("active")) {
+        refreshDashboardNow();
+      }
+    });
+    window.addEventListener("focus", () => {
+      if (isAdmin && document.getElementById("adminDashboard").classList.contains("active")) {
+        refreshDashboardNow();
+      }
+    });
     function closeAdminDashboard() {
       clearInterval(dashSyncTimer);
       dashSyncTimer = null;
@@ -6213,16 +6265,28 @@
         }
       }
     });
-    // Sinkronisasi awal di background tanpa memblokir login
-    setTimeout(async () => {
-      await pullFromGoogleDrive(true);
-      if (document.getElementById("adminDashboard").classList.contains("active")) {
-        renderDashboard();
-        if (document.getElementById("dashTabHistory").style.display !== "none") {
-          renderDashHistory();
+    // Pulihkan sesi Admin otomatis jika halaman di-refresh / dibuka ulang dalam 24 jam
+    const savedAdmin = getAdminPersistSession();
+    if (savedAdmin) {
+      isAdmin = true;
+      document.body.classList.add("is-admin");
+      document.getElementById("roleLabel").textContent = `Mode: Admin (${savedAdmin.user})`;
+      safeSetStorage(KEYS.cashier, savedAdmin.user);
+      document.getElementById("loginGate").classList.add("hidden");
+      resetIdleTimer();
+      openAdminDashboard();
+    } else {
+      // Sinkronisasi awal di background tanpa memblokir login
+      setTimeout(async () => {
+        await pullFromGoogleDrive(true);
+        if (document.getElementById("adminDashboard").classList.contains("active")) {
+          renderDashboard();
+          if (document.getElementById("dashTabHistory").style.display !== "none") {
+            renderDashHistory();
+          }
         }
-      }
-    }, 600);
+      }, 600);
+    }
   </script>
 </body>
 </html>
