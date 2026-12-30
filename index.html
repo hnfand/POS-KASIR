@@ -1220,8 +1220,9 @@
 
 
         <div class="login-error" id="loginError"></div>
-        <div style="display:flex; justify-content:flex-start; align-items:center; gap:8px; font-size:11px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; font-size:11px; flex-wrap:wrap;">
           <a href="javascript:void(0)" onclick="resetLoginLockoutNow()" style="color:var(--muted); text-decoration:underline;">Reset Kunci Login</a>
+          <a href="javascript:void(0)" onclick="syncAccountsFromLogin()" style="color:#0f766e; font-weight:700; text-decoration:underline;">🔄 Tarik Akun dari Drive</a>
         </div>
         <button type="button" class="btn btn-primary" style="padding:12px; font-size:15px;" id="loginSubmitBtn" onclick="submitLogin()">Masuk ke Kasir</button>
       </div>
@@ -2479,6 +2480,26 @@
       const errEl = document.getElementById("loginError");
       if (errEl) errEl.textContent = "Kunci login direset. Silakan coba masuk lagi.";
     }
+    async function syncAccountsFromLogin() {
+      const errEl = document.getElementById("loginError");
+      if (errEl) {
+        errEl.style.color = "var(--muted)";
+        errEl.textContent = "Menarik daftar akun dari Google Drive...";
+      }
+      const ok = await pullFromGoogleDrive(true);
+      if (errEl) {
+        if (ok) {
+          const acc = getAccounts();
+          const kList = (acc.kasir || []).map(a => a.user).join(", ");
+          const aList = (acc.admin || []).map(a => a.user).join(", ");
+          errEl.style.color = "var(--success)";
+          errEl.textContent = `✓ Akun tersinkron! Kasir: [${kList}] • Admin: [${aList}]`;
+        } else {
+          errEl.style.color = "var(--danger)";
+          errEl.textContent = "Gagal menarik akun dari Google Drive. Periksa koneksi internet atau deploy Apps Script.";
+        }
+      }
+    }
     const getStaffUser = () => getAccounts().kasir[0].user;
     const getStaffPass = () => getAccounts().kasir[0].pass;
     const getAdminUser = () => getAccounts().admin[0].user;
@@ -2647,11 +2668,15 @@
     function applyPulledDriveData(data) {
       if (!data || typeof data !== "object") return false;
       let updated = false;
-      if (data.accounts && Array.isArray(data.accounts.kasir) && data.accounts.kasir.length === 3 && Array.isArray(data.accounts.admin) && data.accounts.admin.length === 2) {
-        const validKasir = data.accounts.kasir.every(a => a && a.user && a.pass);
-        const validAdmin = data.accounts.admin.every(a => a && a.user && a.pass);
+      let accObj = data.accounts;
+      if (typeof accObj === "string") {
+        try { accObj = JSON.parse(accObj); } catch (e) { accObj = null; }
+      }
+      if (accObj && Array.isArray(accObj.kasir) && accObj.kasir.length >= 1 && Array.isArray(accObj.admin) && accObj.admin.length >= 1) {
+        const validKasir = accObj.kasir.every(a => a && String(a.user || "").trim() && String(a.pass || "").trim());
+        const validAdmin = accObj.admin.every(a => a && String(a.user || "").trim() && String(a.pass || "").trim());
         if (validKasir && validAdmin) {
-          saveAccounts(data.accounts);
+          saveAccounts(accObj);
           updated = true;
         }
       }
@@ -4957,17 +4982,18 @@
       errEl.textContent = "Memeriksa akun...";
       let matched = findAccount(activeRole, username, password);
       if (!matched) {
+        errEl.textContent = "Menarik data akun terbaru dari Google Drive...";
         try {
           await Promise.race([
             pullFromGoogleDrive(true),
-            new Promise(resolve => setTimeout(() => resolve(false), 3500))
+            new Promise(resolve => setTimeout(() => resolve(false), 9000))
           ]);
         } catch (e) {}
         matched = findAccount(activeRole, username, password);
       } else {
         Promise.race([
           pullFromGoogleDrive(true),
-          new Promise(resolve => setTimeout(() => resolve(false), 3500))
+          new Promise(resolve => setTimeout(() => resolve(false), 5000))
         ]).catch(() => {});
       }
 
@@ -4981,6 +5007,13 @@
       }
 
       if (!matched) {
+        // Cek apakah akun sebenarnya terdaftar di peran lain (misal akun Admin dicoba di tab Kasir)
+        const otherRole = activeRole === "admin" ? "staff" : "admin";
+        if (findAccount(otherRole, username, password)) {
+          const correctLabel = otherRole === "admin" ? "Admin" : "Pegawai / Kasir";
+          errEl.textContent = `Akun ini terdaftar sebagai ${correctLabel}. Pilih tombol "${correctLabel}" di atas lalu masuk lagi.`;
+          return;
+        }
         recordLoginFail();
         const left = MAX_LOGIN_ATTEMPTS - (getSecState().fails || 0);
         const roleLabelTxt = activeRole === "admin" ? "Admin" : "Kasir";
