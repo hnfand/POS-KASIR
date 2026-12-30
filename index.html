@@ -2517,16 +2517,21 @@
       } catch (e) {}
     }
 
-    function reloadHistoryFromLocalStorage() {
+    function reloadHistoryFromLocalStorage(forceReplace = false) {
       try {
         const raw = safeGetStorage(KEYS.history);
-        if (!raw) return false;
+        if (raw === null || raw === undefined) return false;
         const stored = JSON.parse(raw);
         if (!Array.isArray(stored)) return false;
-        const byId = new Map();
-        history.forEach(t => { if (t && t.trx_id) byId.set(String(t.trx_id), t); });
-        stored.forEach(t => { if (t && t.trx_id) byId.set(String(t.trx_id), t); });
-        history = Array.from(byId.values()).sort((a, b) => {
+        if (forceReplace || stored.length === 0) {
+          history = stored.slice();
+        } else {
+          const byId = new Map();
+          history.forEach(t => { if (t && t.trx_id) byId.set(String(t.trx_id), t); });
+          stored.forEach(t => { if (t && t.trx_id) byId.set(String(t.trx_id), t); });
+          history = Array.from(byId.values());
+        }
+        history.sort((a, b) => {
           const ka = `${a.tanggal || ""} ${a.jam || ""} ${a.trx_id || ""}`;
           const kb = `${b.tanggal || ""} ${b.jam || ""} ${b.trx_id || ""}`;
           return kb.localeCompare(ka);
@@ -3028,6 +3033,8 @@
         const data = await res.json();
         const rows = data.transactions || data.rows || data.history || [];
         const details = data.details || data.detail_items || [];
+        const shiftRows = data.shift_logs || data.shifts || [];
+        if (Array.isArray(shiftRows) && shiftRows.length > 0) mergeShiftLogsFromDrive(shiftRows);
         if (Array.isArray(rows) && rows.length === 0) {
           if (opts.clearIfEmpty) {
             history = [];
@@ -3051,6 +3058,8 @@
         if (jsonpData && jsonpData.ok !== false) {
           const rows = jsonpData.transactions || jsonpData.rows || jsonpData.history || [];
           const details = jsonpData.details || jsonpData.detail_items || [];
+          const shiftRows = jsonpData.shift_logs || jsonpData.shifts || [];
+          if (Array.isArray(shiftRows) && shiftRows.length > 0) mergeShiftLogsFromDrive(shiftRows);
           if (Array.isArray(rows) && rows.length === 0) {
             if (opts.clearIfEmpty) {
               history = [];
@@ -3089,7 +3098,7 @@
       if (!url) return false;
       try {
         const sep = url.includes("?") ? "&" : "?";
-        const res = await fetch(`${url}${sep}action=pull&_=${Date.now()}`, { method: "GET", cache: "no-store" });
+        const res = await fetch(`${url}${sep}action=pull&_=${Date.now()}`, { method: "GET", cache: "no-store", redirect: "follow" });
         if (!res.ok) throw new Error("HTTP " + res.status);
         const data = await res.json();
         applyPulledDriveData(data);
@@ -4429,6 +4438,7 @@
       history = [];
       saveData();
       saveQueue([]);
+      broadcastPosUpdate("clear_history");
       updateUnpaidHeaderBadge();
       openHistory();
       if (document.getElementById("adminDashboard").classList.contains("active")) {
@@ -4816,6 +4826,44 @@
     }
     function saveShiftLogs(logs) {
       safeSetStorage(KEYS.shiftLogs, JSON.stringify(logs));
+      broadcastPosUpdate("shiftLogs");
+    }
+    function mergeShiftLogsFromDrive(rows) {
+      if (!Array.isArray(rows) || !rows.length) return false;
+      const byId = new Map();
+      getShiftLogs().forEach(l => {
+        if (l && l.shift_id) byId.set(String(l.shift_id), l);
+      });
+      rows.forEach(r => {
+        const sid = String(r.shift_id || "").trim();
+        if (!sid) return;
+        byId.set(sid, {
+          shift_id: sid,
+          tanggal: normalizeSheetDate(r.tanggal),
+          shift: String(r.shift || ""),
+          kasir: String(r.kasir || ""),
+          opened_time: normalizeSheetTime(r.opened_time),
+          closed_time: normalizeSheetTime(r.closed_time),
+          trx_paid: Number(r.trx_paid || 0),
+          trx_void: Number(r.trx_void || 0),
+          omzet: Number(r.omzet || 0),
+          tunai: Number(r.tunai || 0),
+          qris: Number(r.qris || 0),
+          transfer: Number(r.transfer || 0),
+          modal_awal: Number(r.modal_awal || 0),
+          kas_seharusnya: Number(r.kas_seharusnya || 0),
+          kas_aktual: (r.kas_aktual === "" || r.kas_aktual === null || r.kas_aktual === undefined) ? null : Number(r.kas_aktual),
+          selisih_kas: (r.selisih_kas === "" || r.selisih_kas === null || r.selisih_kas === undefined) ? null : Number(r.selisih_kas),
+          catatan: String(r.catatan || "")
+        });
+      });
+      const merged = Array.from(byId.values()).sort((a, b) => {
+        const ka = `${a.tanggal || ""} ${a.closed_time || ""} ${a.shift_id || ""}`;
+        const kb = `${b.tanggal || ""} ${b.closed_time || ""} ${b.shift_id || ""}`;
+        return kb.localeCompare(ka);
+      });
+      safeSetStorage(KEYS.shiftLogs, JSON.stringify(merged));
+      return true;
     }
 
     function selectLoginShift(shiftName) {
@@ -5087,16 +5135,21 @@
       rerenderDashboardViews();
     }
 
-    // Real-time otomatis saat tab kasir di perangkat yang sama melakukan transaksi
+    // Real-time otomatis saat tab kasir/admin di perangkat yang sama melakukan transaksi, tutup shift, atau reset
     window.addEventListener("storage", (e) => {
-      if (e && e.key === KEYS.history) {
-        reloadHistoryFromLocalStorage();
+      if (!e) return;
+      if (e.key === KEYS.history) {
+        const isCleared = !e.newValue || e.newValue === "[]";
+        reloadHistoryFromLocalStorage(isCleared);
+        rerenderDashboardViews();
+      } else if (e.key === KEYS.shiftLogs) {
         rerenderDashboardViews();
       }
     });
     if (posSyncChannel) {
-      posSyncChannel.onmessage = () => {
-        reloadHistoryFromLocalStorage();
+      posSyncChannel.onmessage = (ev) => {
+        const reason = ev && ev.data ? ev.data.reason : "";
+        reloadHistoryFromLocalStorage(reason === "clear_history");
         rerenderDashboardViews();
       };
     }
@@ -5193,6 +5246,7 @@
       history = [];
       saveData();
       saveQueue([]);
+      broadcastPosUpdate("clear_history");
       updateUnpaidHeaderBadge();
       renderDashboard();
       if (document.getElementById("dashTabHistory").style.display !== "none") {
@@ -5741,8 +5795,8 @@
       safeSetStorage(KEYS.nextShift, nextShiftName);
       safeSetStorage(KEYS.activeShift, "");
 
-      // Kirim log tutup shift secara background ke Apps Script (opsional)
-      kirimKeGoogleSheet({ action: "close_shift", ...logEntry }, false);
+      // Kirim log tutup shift ke Apps Script (masuk antrean offline jika sinyal putus)
+      kirimKeGoogleSheet({ action: "close_shift", ...logEntry }, true);
 
       closeModal("closeShiftModal");
       clearCart();
