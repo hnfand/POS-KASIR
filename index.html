@@ -1221,8 +1221,11 @@
 
         <div class="login-error" id="loginError"></div>
         <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; font-size:11px; flex-wrap:wrap;">
-          <a href="javascript:void(0)" onclick="resetLoginLockoutNow()" style="color:var(--muted); text-decoration:underline;">Reset Kunci Login</a>
-          <a href="javascript:void(0)" onclick="syncAccountsFromLogin()" style="color:#0f766e; font-weight:700; text-decoration:underline;">🔄 Tarik Akun dari Drive</a>
+          <span id="loginSyncInfo" style="color:var(--muted);">Menyiapkan sinkronisasi akun Google Sheets...</span>
+          <div style="display:flex; gap:10px; align-items:center;">
+            <a href="javascript:void(0)" onclick="refreshLoginAccountsFromSheets(true)" style="color:#0f766e; font-weight:700; text-decoration:underline;">🔄 Sinkron Akun</a>
+            <a href="javascript:void(0)" onclick="resetLoginLockoutNow()" style="color:var(--muted); text-decoration:underline;">Reset Kunci Login</a>
+          </div>
         </div>
         <button type="button" class="btn btn-primary" style="padding:12px; font-size:15px;" id="loginSubmitBtn" onclick="submitLogin()">Masuk ke Kasir</button>
       </div>
@@ -2480,26 +2483,6 @@
       const errEl = document.getElementById("loginError");
       if (errEl) errEl.textContent = "Kunci login direset. Silakan coba masuk lagi.";
     }
-    async function syncAccountsFromLogin() {
-      const errEl = document.getElementById("loginError");
-      if (errEl) {
-        errEl.style.color = "var(--muted)";
-        errEl.textContent = "Menarik daftar akun dari Google Drive...";
-      }
-      const ok = await pullFromGoogleDrive(true);
-      if (errEl) {
-        if (ok) {
-          const acc = getAccounts();
-          const kList = (acc.kasir || []).map(a => a.user).join(", ");
-          const aList = (acc.admin || []).map(a => a.user).join(", ");
-          errEl.style.color = "var(--success)";
-          errEl.textContent = `✓ Akun tersinkron! Kasir: [${kList}] • Admin: [${aList}]`;
-        } else {
-          errEl.style.color = "var(--danger)";
-          errEl.textContent = "Gagal menarik akun dari Google Drive. Periksa koneksi internet atau deploy Apps Script.";
-        }
-      }
-    }
     const getStaffUser = () => getAccounts().kasir[0].user;
     const getStaffPass = () => getAccounts().kasir[0].pass;
     const getAdminUser = () => getAccounts().admin[0].user;
@@ -2668,15 +2651,11 @@
     function applyPulledDriveData(data) {
       if (!data || typeof data !== "object") return false;
       let updated = false;
-      let accObj = data.accounts;
-      if (typeof accObj === "string") {
-        try { accObj = JSON.parse(accObj); } catch (e) { accObj = null; }
-      }
-      if (accObj && Array.isArray(accObj.kasir) && accObj.kasir.length >= 1 && Array.isArray(accObj.admin) && accObj.admin.length >= 1) {
-        const validKasir = accObj.kasir.every(a => a && String(a.user || "").trim() && String(a.pass || "").trim());
-        const validAdmin = accObj.admin.every(a => a && String(a.user || "").trim() && String(a.pass || "").trim());
+      if (data.accounts && Array.isArray(data.accounts.kasir) && data.accounts.kasir.length === 3 && Array.isArray(data.accounts.admin) && data.accounts.admin.length === 2) {
+        const validKasir = data.accounts.kasir.every(a => a && a.user && a.pass);
+        const validAdmin = data.accounts.admin.every(a => a && a.user && a.pass);
         if (validKasir && validAdmin) {
-          saveAccounts(accObj);
+          saveAccounts(data.accounts);
           updated = true;
         }
       }
@@ -3116,6 +3095,89 @@
         if (!silent) alert("Gagal menarik riwayat transaksi dari Google Sheets (pastikan Code.gs mendukung doGet action=history). Detail: " + e.message);
         return opts.returnMeta ? { ok: false, count: -1 } : false;
       }
+    }
+
+    let accountsSyncedFromSheets = false;
+    let lastAccountsPullAt = 0;
+
+    function applyPulledAccountsOnly(data) {
+      if (!data || typeof data !== "object") return false;
+      if (
+        data.accounts &&
+        Array.isArray(data.accounts.kasir) &&
+        data.accounts.kasir.length > 0 &&
+        Array.isArray(data.accounts.admin) &&
+        data.accounts.admin.length > 0
+      ) {
+        const validKasir = data.accounts.kasir.every(a => a && a.user && a.pass);
+        const validAdmin = data.accounts.admin.every(a => a && a.user && a.pass);
+        if (validKasir && validAdmin) {
+          saveAccounts(data.accounts);
+          accountsSyncedFromSheets = true;
+          lastAccountsPullAt = Date.now();
+          return true;
+        }
+      }
+      return false;
+    }
+
+    async function pullAccountsFromGoogleSheets(timeoutMs = 8000) {
+      const url = getScriptUrl();
+      if (!url) return false;
+      const sep = url.includes("?") ? "&" : "?";
+      const fetchTask = (async () => {
+        try {
+          const res = await fetch(`${url}${sep}action=pull&_=${Date.now()}`, {
+            method: "GET",
+            cache: "no-store",
+            redirect: "follow"
+          });
+          if (!res.ok) throw new Error("HTTP " + res.status);
+          const data = await res.json();
+          if (applyPulledAccountsOnly(data)) {
+            applyPulledDriveData(data);
+            return true;
+          }
+          return false;
+        } catch (e) {
+          const jsonpData = await pullEndpointJSONP(url, "pull", Math.min(timeoutMs, 7000));
+          if (jsonpData && jsonpData.ok !== false && applyPulledAccountsOnly(jsonpData)) {
+            applyPulledDriveData(jsonpData);
+            return true;
+          }
+          return false;
+        }
+      })();
+      try {
+        return await Promise.race([
+          fetchTask,
+          new Promise(resolve => setTimeout(() => resolve(false), timeoutMs))
+        ]);
+      } catch (e) {
+        return false;
+      }
+    }
+
+    async function refreshLoginAccountsFromSheets(showAlert = false) {
+      const infoEl = document.getElementById("loginSyncInfo");
+      if (infoEl) {
+        infoEl.style.color = "var(--muted)";
+        infoEl.textContent = "⏳ Mengambil data akun dari Google Sheets...";
+      }
+      const ok = await pullAccountsFromGoogleSheets(8000);
+      if (infoEl) {
+        if (ok) {
+          infoEl.style.color = "var(--success)";
+          infoEl.textContent = "✓ Akun tersinkron dari Google Sheets";
+        } else {
+          infoEl.style.color = "#b45309";
+          infoEl.textContent = "⚠ Gagal tarik akun Sheets (pakai cache lokal)";
+        }
+      }
+      if (showAlert) {
+        alert(ok ? "Data username & password terbaru berhasil diambil dari Google Sheets." : "Gagal terhubung ke Google Sheets. Periksa koneksi internet Anda.");
+      }
+      return ok;
     }
 
     async function pullFromGoogleDrive(silent = false) {
@@ -4943,6 +5005,7 @@
       if (ma) ma.value = "";
       selectLoginRole("staff");
       document.getElementById("loginGate").classList.remove("hidden");
+      refreshLoginAccountsFromSheets(false);
     }
 
     function handleSwitchAccount() {
@@ -4978,42 +5041,30 @@
         return;
       }
 
-      // Cek akun lokal/cache dulu agar login di GitHub Pages tidak terblokir jika Apps Script lambat/CORS
-      errEl.textContent = "Memeriksa akun...";
+      // Selalu ambil data username & password terbaru dari Google Sheets terlebih dahulu (penting untuk login di device lain)
+      const submitBtn = document.getElementById("loginSubmitBtn");
+      const oldBtnText = submitBtn ? submitBtn.textContent : "";
+      if (submitBtn) { submitBtn.disabled = true; submitBtn.textContent = "Memverifikasi ke Sheets..."; }
+      errEl.textContent = "Mengambil data akun dari Google Sheets...";
+      let syncedNow = false;
+      try {
+        syncedNow = await refreshLoginAccountsFromSheets(false);
+      } catch (e) {
+        syncedNow = false;
+      } finally {
+        if (submitBtn) { submitBtn.disabled = false; submitBtn.textContent = oldBtnText || "Masuk ke Kasir"; }
+      }
+
+      // Cocokkan dengan data akun dari Google Sheets (atau cache lokal terakhir jika benar-benar offline)
       let matched = findAccount(activeRole, username, password);
-      if (!matched) {
-        errEl.textContent = "Menarik data akun terbaru dari Google Drive...";
-        try {
-          await Promise.race([
-            pullFromGoogleDrive(true),
-            new Promise(resolve => setTimeout(() => resolve(false), 9000))
-          ]);
-        } catch (e) {}
-        matched = findAccount(activeRole, username, password);
-      } else {
-        Promise.race([
-          pullFromGoogleDrive(true),
-          new Promise(resolve => setTimeout(() => resolve(false), 5000))
-        ]).catch(() => {});
-      }
 
-      // Jika masih belum cocok, cek apakah cocok dengan akun bawaan (default)
-      if (!matched) {
-        const defList = activeRole === "admin" ? DEFAULT_ACCOUNTS.admin : DEFAULT_ACCOUNTS.kasir;
-        const defMatch = defList.find(a => String(a.user).toLowerCase() === username && String(a.pass) === password);
-        if (defMatch) {
-          matched = defMatch;
-        }
+      // Jika gagal terhubung ke Google Sheets dan belum pernah tersinkron sama sekali, beri info jelas
+      if (!matched && !syncedNow && !accountsSyncedFromSheets) {
+        errEl.textContent = "Tidak dapat terhubung ke Google Sheets untuk memverifikasi password. Cek koneksi internet lalu coba lagi.";
+        return;
       }
 
       if (!matched) {
-        // Cek apakah akun sebenarnya terdaftar di peran lain (misal akun Admin dicoba di tab Kasir)
-        const otherRole = activeRole === "admin" ? "staff" : "admin";
-        if (findAccount(otherRole, username, password)) {
-          const correctLabel = otherRole === "admin" ? "Admin" : "Pegawai / Kasir";
-          errEl.textContent = `Akun ini terdaftar sebagai ${correctLabel}. Pilih tombol "${correctLabel}" di atas lalu masuk lagi.`;
-          return;
-        }
         recordLoginFail();
         const left = MAX_LOGIN_ATTEMPTS - (getSecState().fails || 0);
         const roleLabelTxt = activeRole === "admin" ? "Admin" : "Kasir";
