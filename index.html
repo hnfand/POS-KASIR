@@ -2318,7 +2318,8 @@
       try { localStorage.setItem(key, val); } catch (e) { memoryStorage[key] = String(val); }
     }
 
-    const DEFAULT_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbyD1c0h-W8wyQu1-pbtisYBlXKRzjFTDAfcJm0tootKoh3p0E1psaXkKlGvwsR5CZuT/exec";
+    const DEFAULT_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbzdUKngh2mLRbxCwy5Gau0GrHOxCXgC9r6Jz7RX3mPEISm8nxDY-vLO2P7ICHUk8Kn2/exec";
+    const LEGACY_SCRIPT_URLS = ["https://script.google.com/macros/s/AKfycbyD1c0h-W8wyQu1-pbtisYBlXKRzjFTDAfcJm0tootKoh3p0E1psaXkKlGvwsR5CZuT/exec"];
 
     const KEYS = {
       menus: "oishiteru_menus_v23_excel",
@@ -2572,7 +2573,14 @@
     const getStaffPass = () => getAccounts().kasir[0].pass;
     const getAdminUser = () => getAccounts().admin[0].user;
     const getAdminPass = () => getAccounts().admin[0].pass;
-    const getScriptUrl = () => (safeGetStorage(KEYS.url) || DEFAULT_SCRIPT_URL).trim();
+    const getScriptUrl = () => {
+      const saved = (safeGetStorage(KEYS.url) || "").trim();
+      if (!saved || LEGACY_SCRIPT_URLS.includes(saved)) {
+        if (saved) safeSetStorage(KEYS.url, DEFAULT_SCRIPT_URL);
+        return DEFAULT_SCRIPT_URL;
+      }
+      return saved;
+    };
     const getCashier = () => safeGetStorage(KEYS.cashier) || "Kasir";
     const getQueue = () => JSON.parse(safeGetStorage(KEYS.queue) || "[]");
     const saveQueue = (q) => {
