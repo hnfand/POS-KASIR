@@ -586,16 +586,17 @@
     body.is-admin .admin-block { display: block !important; }
     .admin-block { display: none !important; }
 
-    /* Main Layout */
+    /* Main Layout (Desktop, Laptop, Tablet, HP) */
     main {
       flex: 1;
       min-height: 0;
       display: grid;
-      grid-template-columns: 1fr 25vw;
-      gap: 14px;
-      padding: 14px;
+      grid-template-columns: 1fr minmax(295px, 355px);
+      gap: 12px;
+      padding: 12px;
       overflow: hidden;
     }
+    .mobile-bottom-bar { display: none; }
 
     /* Left Panel - Catalog */
     .catalog-panel {
@@ -984,12 +985,90 @@
       letter-spacing: 0.5px;
     }
 
+    @media (max-width: 1120px) and (min-width: 861px) {
+      main { grid-template-columns: 1fr 300px; gap: 10px; padding: 10px; }
+      .catalog-panel { grid-template-columns: 145px 1fr; }
+      .menu-grid { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); }
+    }
+
     @media (max-width: 860px) {
-      body { overflow: auto; height: auto; min-height: 100dvh; }
-      main { grid-template-columns: 1fr; overflow-y: auto; }
-      .catalog-panel { grid-template-columns: 135px 1fr; max-height: 65dvh; }
-      .cart-items { flex: none; max-height: 50dvh; overflow-y: auto; }
+      body { overflow: hidden; height: 100dvh; }
+      header { padding: 8px 10px; gap: 6px; flex-wrap: wrap; }
+      .brand h1 { font-size: 15px; }
+      .brand small { font-size: 10px; }
+      .header-actions {
+        width: 100%;
+        flex-wrap: nowrap;
+        overflow-x: auto;
+        -webkit-overflow-scrolling: touch;
+        padding-bottom: 2px;
+        gap: 6px;
+      }
+      .header-actions .btn, .header-actions .sync-badge { flex-shrink: 0; white-space: nowrap; }
+      main {
+        grid-template-columns: 1fr;
+        padding: 8px;
+        padding-bottom: calc(66px + env(safe-area-inset-bottom, 0px));
+        overflow: hidden;
+      }
+      .catalog-panel {
+        grid-template-columns: 112px 1fr;
+        height: 100%;
+        max-height: none;
+      }
+      .menu-grid {
+        grid-template-columns: repeat(auto-fill, minmax(128px, 1fr));
+        gap: 8px;
+        padding: 8px;
+      }
+      .menu-card { padding: 9px; gap: 5px; }
+      .menu-card .name { font-size: 12.5px; }
+      .menu-card .price { font-size: 13px; }
+      .cart-panel { display: none; height: 100%; }
+      body.mobile-view-cart .catalog-panel { display: none; }
+      body.mobile-view-cart .cart-panel { display: flex; }
+      .cart-items { flex: 1 1 auto; min-height: 0; max-height: none; overflow-y: auto; }
       .cart-footer { max-height: none; overflow-y: visible; }
+      .mobile-bottom-bar {
+        display: grid;
+        grid-template-columns: 1fr 1.35fr;
+        gap: 8px;
+        position: fixed;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        z-index: 90;
+        background: var(--surface);
+        border-top: 1px solid var(--border);
+        padding: 8px 10px calc(8px + env(safe-area-inset-bottom, 0px));
+        box-shadow: 0 -4px 16px rgba(0,0,0,0.08);
+      }
+      .mobile-tab-btn {
+        border: 1.5px solid var(--border);
+        background: #f9fafb;
+        color: var(--text);
+        border-radius: 10px;
+        padding: 10px 8px;
+        font-size: 13px;
+        font-weight: 800;
+        cursor: pointer;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+      }
+      .mobile-tab-btn.active {
+        background: var(--primary);
+        border-color: var(--primary);
+        color: #fff;
+      }
+      body.dark-mode .mobile-bottom-bar { background: #111827; border-top-color: #263248; }
+      body.dark-mode .mobile-tab-btn { background: #1e293b; color: #e5e7eb; border-color: #334155; }
+      body.dark-mode .mobile-tab-btn.active { background: var(--primary); border-color: var(--primary); color: #fff; }
+      .dash-topbar { height: auto; padding: 8px 10px; flex-wrap: wrap; }
+      .dash-main { padding: 10px; }
+      .dash-card { padding: 12px; overflow-x: auto; }
+      .modal { max-height: 92dvh; }
     }
 
     .kitchen-ticket {
@@ -1837,6 +1916,12 @@
     </aside>
   </main>
 
+  <!-- Bar Navigasi Bawah Khusus HP (Pindah Cepat Menu <-> Keranjang) -->
+  <nav class="mobile-bottom-bar" id="mobileBottomBar" aria-label="Navigasi Kasir HP">
+    <button type="button" class="mobile-tab-btn active" id="mobTabMenu" onclick="setMobilePosView('menu')">📋 Daftar Menu</button>
+    <button type="button" class="mobile-tab-btn" id="mobTabCart" onclick="setMobilePosView('cart')">🛒 Keranjang <span id="mobCartSummary">(0)</span></button>
+  </nav>
+
   <!-- Modal Pembayaran & Keyboard Angka (Jendela Baru) -->
   <div class="modal-backdrop" id="paymentModal" style="z-index:890;">
     <div class="modal" style="max-width:440px;">
@@ -2312,12 +2397,12 @@
     const ACCOUNTS_KEY = "oishiteru_accounts_v29";
     const DEFAULT_ACCOUNTS = {
       kasir: [
-        { user: "kasir1", pass: "1234" },
-        { user: "kasir2", pass: "1234" },
+        { user: "AI", pass: "0001" },
+        { user: "hilda", pass: "0002" },
         { user: "kasir3", pass: "1234" }
       ],
       admin: [
-        { user: "admin1", pass: "admin123" },
+        { user: "hanif", pass: "258456" },
         { user: "admin2", pass: "admin123" }
       ]
     };
@@ -3099,6 +3184,7 @@
 
     let accountsSyncedFromSheets = false;
     let lastAccountsPullAt = 0;
+    let lastAccountsPullReason = "";
 
     function applyPulledAccountsOnly(data) {
       if (!data || typeof data !== "object") return false;
@@ -3115,6 +3201,7 @@
           saveAccounts(data.accounts);
           accountsSyncedFromSheets = true;
           lastAccountsPullAt = Date.now();
+          lastAccountsPullReason = "ok";
           return true;
         }
       }
@@ -3123,7 +3210,7 @@
 
     async function pullAccountsFromGoogleSheets(timeoutMs = 8000) {
       const url = getScriptUrl();
-      if (!url) return false;
+      if (!url) { lastAccountsPullReason = "no_url"; return false; }
       const sep = url.includes("?") ? "&" : "?";
       const fetchTask = (async () => {
         try {
@@ -3138,22 +3225,29 @@
             applyPulledDriveData(data);
             return true;
           }
+          lastAccountsPullReason = "old_script";
           return false;
         } catch (e) {
           const jsonpData = await pullEndpointJSONP(url, "pull", Math.min(timeoutMs, 7000));
-          if (jsonpData && jsonpData.ok !== false && applyPulledAccountsOnly(jsonpData)) {
-            applyPulledDriveData(jsonpData);
-            return true;
+          if (jsonpData && jsonpData.ok !== false) {
+            if (applyPulledAccountsOnly(jsonpData)) {
+              applyPulledDriveData(jsonpData);
+              return true;
+            }
+            lastAccountsPullReason = "old_script";
+            return false;
           }
+          lastAccountsPullReason = "network";
           return false;
         }
       })();
       try {
         return await Promise.race([
           fetchTask,
-          new Promise(resolve => setTimeout(() => resolve(false), timeoutMs))
+          new Promise(resolve => setTimeout(() => { lastAccountsPullReason = "timeout"; resolve(false); }, timeoutMs))
         ]);
       } catch (e) {
+        lastAccountsPullReason = "network";
         return false;
       }
     }
@@ -3169,13 +3263,22 @@
         if (ok) {
           infoEl.style.color = "var(--success)";
           infoEl.textContent = "✓ Akun tersinkron dari Google Sheets";
+        } else if (lastAccountsPullReason === "old_script") {
+          infoEl.style.color = "#b45309";
+          infoEl.textContent = "⚠ Code.gs Apps Script perlu update (pakai akun cadangan lokal)";
         } else {
           infoEl.style.color = "#b45309";
-          infoEl.textContent = "⚠ Gagal tarik akun Sheets (pakai cache lokal)";
+          infoEl.textContent = "⚠ Offline / Sheets lambat (pakai akun cadangan lokal)";
         }
       }
       if (showAlert) {
-        alert(ok ? "Data username & password terbaru berhasil diambil dari Google Sheets." : "Gagal terhubung ke Google Sheets. Periksa koneksi internet Anda.");
+        if (ok) {
+          alert("Data username & password terbaru berhasil diambil dari Google Sheets.");
+        } else if (lastAccountsPullReason === "old_script") {
+          alert("Google Sheets terhubung, tetapi Code.gs di Apps Script masih versi lama (belum mengirim data akun). Silakan tempel Code.gs terbaru lalu Deploy → Manage deployments → New version.");
+        } else {
+          alert("Belum dapat terhubung ke Google Sheets. Periksa koneksi internet Anda.");
+        }
       }
       return ok;
     }
@@ -3346,6 +3449,7 @@
         if (el) el.value = "";
       });
       renderCart();
+      setMobilePosView("menu");
     }
 
     function renderCart() {
@@ -3555,7 +3659,25 @@
       updateTotals();
     }
 
+    function setMobilePosView(view) {
+      const isCart = view === "cart";
+      document.body.classList.toggle("mobile-view-cart", isCart);
+      const bMenu = document.getElementById("mobTabMenu");
+      const bCart = document.getElementById("mobTabCart");
+      if (bMenu) bMenu.classList.toggle("active", !isCart);
+      if (bCart) bCart.classList.toggle("active", isCart);
+    }
+
+    function updateMobileCartBadge() {
+      const el = document.getElementById("mobCartSummary");
+      if (!el) return;
+      const qty = cart.reduce((s, i) => s + Number(i.qty || 0), 0);
+      const total = cart.reduce((s, i) => s + Number(i.harga || 0) * Number(i.qty || 0), 0);
+      el.textContent = qty > 0 ? `(${qty} • ${rp(total)})` : "(0)";
+    }
+
     function updateTotals() {
+      updateMobileCartBadge();
       const { subtotal, disc, total } = getTotals();
       document.getElementById("subtotalText").textContent = rp(subtotal);
       document.getElementById("discRow").style.display = disc > 0 ? "flex" : "none";
@@ -5055,13 +5177,12 @@
         if (submitBtn) { submitBtn.disabled = false; submitBtn.textContent = oldBtnText || "Masuk ke Kasir"; }
       }
 
-      // Cocokkan dengan data akun dari Google Sheets (atau cache lokal terakhir jika benar-benar offline)
+      // Cocokkan dengan data akun terbaru dari Google Sheets (jika gagal konek/Code.gs lama, pakai cache/cadangan lokal)
       let matched = findAccount(activeRole, username, password);
 
-      // Jika gagal terhubung ke Google Sheets dan belum pernah tersinkron sama sekali, beri info jelas
-      if (!matched && !syncedNow && !accountsSyncedFromSheets) {
-        errEl.textContent = "Tidak dapat terhubung ke Google Sheets untuk memverifikasi password. Cek koneksi internet lalu coba lagi.";
-        return;
+      // Setelah berhasil login di perangkat apa pun, tarik transaksi terbaru di background
+      if (matched) {
+        pullHistoryFromDrive(true).catch(() => {});
       }
 
       if (!matched) {
