@@ -1751,7 +1751,7 @@
       </div>
     </div>
     <div class="header-actions">
-      <span id="syncStatus" class="sync-badge">● Sheets Terhubung</span>
+      <span id="syncStatus" class="sync-badge" style="cursor:pointer;" title="Klik untuk sinkronkan antrean ke Sheets" onclick="syncPendingQueue(false)">● Sheets Terhubung</span>
       <button class="btn btn-dark btn-sm" id="btnHistoryHeader" onclick="openHistory()">Riwayat & Rekap</button>
       <button class="btn btn-dark btn-sm" onclick="openPrinterSettings()">🖨 Printer</button>
       <button class="btn btn-success btn-sm admin-only" onclick="openAdminDashboard()">Dashboard</button>
@@ -2504,11 +2504,46 @@
       }
     }
 
+    let posSyncChannel = null;
+    try {
+      if (typeof BroadcastChannel !== "undefined") {
+        posSyncChannel = new BroadcastChannel("oishiteru_pos_sync_v1");
+      }
+    } catch (e) {}
+
+    function broadcastPosUpdate(reason = "data") {
+      try {
+        if (posSyncChannel) posSyncChannel.postMessage({ type: "pos_update", reason, ts: Date.now() });
+      } catch (e) {}
+    }
+
+    function reloadHistoryFromLocalStorage() {
+      try {
+        const raw = safeGetStorage(KEYS.history);
+        if (!raw) return false;
+        const stored = JSON.parse(raw);
+        if (!Array.isArray(stored)) return false;
+        const byId = new Map();
+        history.forEach(t => { if (t && t.trx_id) byId.set(String(t.trx_id), t); });
+        stored.forEach(t => { if (t && t.trx_id) byId.set(String(t.trx_id), t); });
+        history = Array.from(byId.values()).sort((a, b) => {
+          const ka = `${a.tanggal || ""} ${a.jam || ""} ${a.trx_id || ""}`;
+          const kb = `${b.tanggal || ""} ${b.jam || ""} ${b.trx_id || ""}`;
+          return kb.localeCompare(ka);
+        });
+        updateUnpaidHeaderBadge();
+        return true;
+      } catch (e) {
+        return false;
+      }
+    }
+
     function saveData() {
       safeSetStorage(KEYS.cats, JSON.stringify(cats));
       safeSetStorage(KEYS.menus, JSON.stringify(menus));
       safeSetStorage(KEYS.history, JSON.stringify(history));
       saveHiddenCats();
+      broadcastPosUpdate("saveData");
     }
 
     // Kirim ke Google Apps Script (deteksi status HTTP & JSON ok, dengan fallback no-cors untuk Apps Script)
@@ -2564,18 +2599,45 @@
       }
     }
 
-    async function syncPendingQueue() {
+    let isSyncingQueue = false;
+    async function syncPendingQueue(silent = false) {
+      if (isSyncingQueue) return 0;
       const q = getQueue();
-      if (!q.length) return alert("Semua data sudah tersinkron ke Google Sheets.");
-      const remaining = [];
-      let ok = 0;
-      for (const item of q) {
-        const res = await kirimKeGoogleSheet(item, false);
-        if (res) ok++; else remaining.push(item);
+      if (!q.length) {
+        if (!silent) alert("Semua data sudah tersinkron ke Google Sheets.");
+        return 0;
       }
-      saveQueue(remaining);
-      alert(`Sync selesai: ${ok} berhasil dikirim, ${remaining.length} tersisa di antrean.`);
+      isSyncingQueue = true;
+      try {
+        const remaining = [];
+        let ok = 0;
+        for (const item of q) {
+          const res = await kirimKeGoogleSheet(item, false);
+          if (res) ok++; else remaining.push(item);
+        }
+        saveQueue(remaining);
+        if (ok > 0) {
+          broadcastPosUpdate("queue_flushed");
+          if (document.getElementById("adminDashboard").classList.contains("active")) {
+            rerenderDashboardViews();
+          }
+        }
+        if (!silent) alert(`Sync selesai: ${ok} berhasil dikirim, ${remaining.length} tersisa di antrean.`);
+        return ok;
+      } finally {
+        isSyncingQueue = false;
+      }
     }
+
+    // Auto-kirim antrean offline setiap 15 detik & saat internet kembali online
+    setInterval(() => {
+      if (getQueue().length > 0 && (typeof navigator === "undefined" || navigator.onLine !== false)) {
+        syncPendingQueue(true);
+      }
+    }, 15000);
+    window.addEventListener("online", () => {
+      if (getQueue().length > 0) syncPendingQueue(true);
+    });
 
     function applyPulledDriveData(data) {
       if (!data || typeof data !== "object") return false;
@@ -2961,7 +3023,7 @@
       if (!url) return false;
       try {
         const sep = url.includes("?") ? "&" : "?";
-        const res = await fetch(`${url}${sep}action=history&_=${Date.now()}`, { method: "GET", cache: "no-store" });
+        const res = await fetch(`${url}${sep}action=history&_=${Date.now()}`, { method: "GET", cache: "no-store", redirect: "follow" });
         if (!res.ok) throw new Error("HTTP " + res.status);
         const data = await res.json();
         const rows = data.transactions || data.rows || data.history || [];
@@ -4969,6 +5031,14 @@
     let dashSyncTimer = null;
     let isDashRefreshing = false;
 
+    function rerenderDashboardViews() {
+      if (!document.getElementById("adminDashboard").classList.contains("active")) return;
+      renderDashboard();
+      if (document.getElementById("dashTabHistory").style.display !== "none") {
+        renderDashHistory();
+      }
+    }
+
     async function refreshDashboardNow(btnEl) {
       if (isDashRefreshing || isResettingTrial) return;
       isDashRefreshing = true;
@@ -4976,10 +5046,18 @@
       const oldTxt = btn ? btn.textContent : "";
       if (btn) { btn.disabled = true; btn.textContent = "⏳ Memuat..."; }
       try {
-        await pullHistoryFromDrive(true);
-        renderDashboard();
-        if (document.getElementById("dashTabHistory").style.display !== "none") {
-          renderDashHistory();
+        // 1. Baca langsung dari penyimpanan lokal (instan untuk tab kasir di perangkat yang sama)
+        reloadHistoryFromLocalStorage();
+        rerenderDashboardViews();
+        // 2. Kirim antrean tertunda jika ada, lalu tarik data terbaru dari Google Sheets
+        if (getQueue().length > 0) {
+          await syncPendingQueue(true);
+        }
+        const okSheets = await pullHistoryFromDrive(true);
+        rerenderDashboardViews();
+        const updEl = document.getElementById("dashUpdatedAt");
+        if (updEl) {
+          updEl.textContent = `Diperbarui ${new Date().toLocaleTimeString("id-ID")} • ${okSheets ? "Sheets Tersinkron" : "Mode Lokal (cek koneksi Sheets)"}`;
         }
       } finally {
         isDashRefreshing = false;
@@ -4991,26 +5069,36 @@
       if (!isAdmin) return;
       dashRange = "day";
       document.getElementById("adminDashboard").classList.add("active");
+      reloadHistoryFromLocalStorage();
       switchDashTab("overview");
-      renderDashboard();
+      rerenderDashboardViews();
 
       clearInterval(dashSyncTimer);
       dashSyncTimer = setInterval(async () => {
         if (isResettingTrial || isDashRefreshing) return;
         if (!document.getElementById("adminDashboard").classList.contains("active")) return;
         if (document.visibilityState !== "visible") return;
+        reloadHistoryFromLocalStorage();
         await pullHistoryFromDrive(true);
-        renderDashboard();
-        if (document.getElementById("dashTabHistory").style.display !== "none") {
-          renderDashHistory();
-        }
-      }, 10000);
+        rerenderDashboardViews();
+      }, 5000);
 
       await pullFromGoogleDrive(true);
-      renderDashboard();
-      if (document.getElementById("dashTabHistory").style.display !== "none") {
-        renderDashHistory();
+      rerenderDashboardViews();
+    }
+
+    // Real-time otomatis saat tab kasir di perangkat yang sama melakukan transaksi
+    window.addEventListener("storage", (e) => {
+      if (e && e.key === KEYS.history) {
+        reloadHistoryFromLocalStorage();
+        rerenderDashboardViews();
       }
+    });
+    if (posSyncChannel) {
+      posSyncChannel.onmessage = () => {
+        reloadHistoryFromLocalStorage();
+        rerenderDashboardViews();
+      };
     }
 
     document.addEventListener("visibilitychange", () => {
