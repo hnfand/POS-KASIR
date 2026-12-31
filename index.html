@@ -4265,7 +4265,7 @@
       history.unshift(trx);
       saveData();
       updateUnpaidHeaderBadge();
-      showReceipt(trx, true);
+      showReceipt(trx, "kitchen");
       clearCart();
       await kirimKeGoogleSheet(buildSyncPayload(trx), true);
     }
@@ -4355,7 +4355,7 @@
           renderDashboard();
           if (document.getElementById("dashTabHistory").style.display !== "none") renderDashHistory();
         }
-        showReceipt(dpTrx, true);
+        showReceipt(dpTrx, "kitchen");
         clearCart();
         await kirimKeGoogleSheet(buildSyncPayload(dpTrx), true);
         return;
@@ -4470,7 +4470,7 @@
             renderDashHistory();
           }
         }
-        showReceipt(finalTrx, !sTrx);
+        showReceipt(finalTrx, sTrx ? "customer" : true);
         if (!sTrx) clearCart();
 
         // Kirim ke Google Sheets (jika pelunasan nota lama, items: [] agar DetailItem tidak dobel)
@@ -4625,6 +4625,12 @@
       openModal("receiptModal");
       if (autoPrintBoth === "kitchen") {
         setTimeout(() => printReceiptMode("kitchen"), 250);
+      } else if (autoPrintBoth === "customer") {
+        foodEl.style.display = "none";
+        btnFood.style.display = "none";
+        drinkEl.style.display = "none";
+        btnDrink.style.display = "none";
+        setTimeout(() => printReceiptMode("customer"), 250);
       } else if (autoPrintBoth) {
         setTimeout(() => printReceiptMode("all"), 250);
       }
