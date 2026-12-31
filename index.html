@@ -1469,7 +1469,7 @@
           <h3 style="font-size:14px; margin-bottom:8px;">Rincian Transaksi</h3>
           <table class="data-table">
             <thead>
-              <tr><th>ID / Waktu</th><th>Kasir</th><th>Metode</th><th>Total</th><th>Status</th><th>Aksi</th></tr>
+              <tr><th style="width:46px;">No.</th><th>ID / Waktu</th><th>Kasir</th><th>Metode</th><th>Total</th><th>Status</th><th>Aksi</th></tr>
             </thead>
             <tbody id="dashHistoryBody"></tbody>
           </table>
@@ -2292,6 +2292,7 @@
         <table class="data-table">
           <thead>
             <tr>
+              <th style="width:46px;">No.</th>
               <th>ID / Waktu</th>
               <th>Metode</th>
               <th>Total</th>
@@ -5040,6 +5041,7 @@
         const qtyTotal = (t.items || []).reduce((s, it) => s + Number(it.qty || 0), 0);
         return `
         <tr class="clickable-row" onclick="openOrderDetailByIndex(${i})" title="Klik untuk melihat isi pesanan">
+          <td><strong>${i + 1}</strong></td>
           <td><strong>${t.trx_id}</strong>${t.nama_pelanggan ? ` • <strong>${escapeHtml(t.nama_pelanggan)}</strong>` : ''}<br><small>${t.tanggal} ${t.jam} • ${t.jenis_order || "Dine In"} • ${qtyTotal} item</small></td>
           <td>${t.metode_bayar}</td>
           <td>${rp(t.total)}${t.status === 'unpaid' && getTrxPaidAndDue(t).paidNet > 0 ? `<br><small style="color:#d97706; font-weight:700;">Sisa ${rp(getTrxPaidAndDue(t).due)}</small>` : ''}</td>
@@ -5054,7 +5056,7 @@
           </td>
         </tr>
       `;
-      }).join("") || `<tr><td colspan="6" style="text-align:center; color:var(--muted);">Belum ada riwayat transaksi.</td></tr>`;
+      }).join("") || `<tr><td colspan="7" style="text-align:center; color:var(--muted);">Belum ada riwayat transaksi.</td></tr>`;
 
       openModal("historyModal");
     }
@@ -6446,12 +6448,13 @@
         </tr>
       `).join("") || `<tr><td colspan="5" style="text-align:center; color:var(--muted);">Belum ada rekap pada periode ini.</td></tr>`;
 
-      document.getElementById("dashHistoryBody").innerHTML = rows.map(t => {
+      document.getElementById("dashHistoryBody").innerHTML = rows.map((t, rowIdx) => {
         const realIdx = history.findIndex(x => x.trx_id === t.trx_id);
         const idx = realIdx >= 0 ? realIdx : 0;
         const qtyTotal = (t.items || []).reduce((s, it) => s + Number(it.qty || 0), 0);
         return `
           <tr class="clickable-row" onclick="openOrderDetailByIndex(${idx})" title="Klik untuk melihat isi pesanan">
+            <td><strong>${rowIdx + 1}</strong></td>
             <td><strong>${t.trx_id}</strong>${t.nama_pelanggan ? ` • <strong>${escapeHtml(t.nama_pelanggan)}</strong>` : ''}<br><small>${t.tanggal} ${t.jam} • ${t.jenis_order || "Dine In"} • ${qtyTotal} item</small></td>
             <td>${t.kasir || "-"}</td>
             <td>${t.metode_bayar}</td>
@@ -6465,7 +6468,7 @@
             </td>
           </tr>
         `;
-      }).join("") || `<tr><td colspan="6" style="text-align:center; color:var(--muted);">Belum ada riwayat transaksi pada periode ini.</td></tr>`;
+      }).join("") || `<tr><td colspan="7" style="text-align:center; color:var(--muted);">Belum ada riwayat transaksi pada periode ini.</td></tr>`;
     }
 
     function triggerDownload(content, filename, mimeType) {
